@@ -1,18 +1,31 @@
 #include "audio.h"
 
-#if defined(PBL_SPEAKER)
+// only where the voice bank is packaged (the Time 2 and the Pebble 2 Duo)
+#if defined(PBL_SPEAKER) && defined(RESOURCE_ID_VOICES)
 
 #include "voices.h"
 
 // Two channels (voice + sound effect) decoded from IMA ADPCM in the
 // resources/voices.bin bank (tools/convert_audio.py), mixed, and streamed as
-// 16 kHz 16-bit PCM. The stream is only open while something is playing.
+// 16-bit PCM at the bank's rate: 16 kHz, or 8 on the Pebble 2 Duo. The stream is only open while something is playing.
+
+// The Time 2 has 128KB of RAM; the Pebble 2 Duo 64KB, nearly all of it the
+// turret's, so its player keeps small buffers (2.5KB less) and reads each
+// clip's place in the bank from flash when it starts.
+#ifdef PBL_PLATFORM_EMERY
+#define BLOCK_SAMPLES 256
+#define CHUNK_BYTES 1024   // clip data read from flash at a time
+#define CLIP_TABLE 1
+#else
+#define BLOCK_SAMPLES 128
+#define CHUNK_BYTES 128
+#define CLIP_TABLE 0
+#endif
 
 #define AUDIO_TICK_MS 20
-#define BLOCK_SAMPLES 256
-#define MAX_BLOCKS_PER_PUMP 32
+#define MAX_BLOCKS_PER_PUMP (32 * 256 / BLOCK_SAMPLES)
 #define NUM_CH 2
-#define LINGER_BLOCKS 94   // ~1.5 s of silence before the stream closes
+#define LINGER_BLOCKS (94 * 256 / BLOCK_SAMPLES)  // ~1.5 s of silence before the stream closes
 
 // log what the speaker does (pebble logs --phone ...)
 #define AUDIO_DEBUG 0
@@ -34,10 +47,7 @@ static const int8_t INDEX_TABLE[16] = {
   -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8,
 };
 
-// clip data is read from flash this much at a time (a read has a fixed
-// cost, and a block only needs 128 bytes)
-#define CHUNK_BYTES 1024
-
+// (a flash read has a fixed cost, so more than a block's worth at a time)
 typedef struct {
   bool active;
   uint32_t offset;     // next byte in the bank not read yet
@@ -51,7 +61,11 @@ typedef struct {
 static Channel s_ch[NUM_CH];
 static ResHandle s_res;
 static uint16_t s_count;           // clips in the bank
+static uint8_t s_khz = 16;         // its sample rate: 16, or 8 (the Pebble 2 Duo's, tools/bank_8k.py)
+#define PCM_FORMAT (s_khz == 8 ? SpeakerPcmFormat_8kHz_16bit : SpeakerPcmFormat_16kHz_16bit)
+#if CLIP_TABLE
 static uint32_t (*s_table)[2];     // per clip: byte offset, sample count
+#endif
 static bool s_open;
 static uint8_t s_volume = 70;
 static bool s_fed;   // the open stream has been given data
@@ -88,10 +102,10 @@ static inline int16_t decode_nibble(Channel *c, uint8_t nib) {
 }
 
 // mix the next block of every active channel into s_pcm; false when silent
+// (one channel can't clip, so adding the other with a clamp is the same as
+// clamping their sum)
 static bool mix_block(void) {
-  static int32_t acc[BLOCK_SAMPLES];
   bool any = false;
-  memset(acc, 0, sizeof(acc));
   for (int i = 0; i < NUM_CH; i++) {
     Channel *c = &s_ch[i];
     if (!c->active) continue;
@@ -110,9 +124,11 @@ static bool mix_block(void) {
     }
     const uint8_t *buf = c->buf + c->cpos;
     c->cpos += bytes;
+    if (!any) memset(s_pcm, 0, sizeof(s_pcm));
     for (uint32_t k = 0; k < n; k++) {
       uint8_t b = buf[k / 2];
-      acc[k] += decode_nibble(c, (k & 1) ? (b >> 4) : (b & 0x0F));
+      int32_t v = s_pcm[k] + decode_nibble(c, (k & 1) ? (b >> 4) : (b & 0x0F));
+      s_pcm[k] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
     }
     c->remaining -= n;
     if (c->remaining == 0) c->active = false;
@@ -123,15 +139,11 @@ static bool mix_block(void) {
   } else {
     // keep the stream alive a little, so a clip that follows soon doesn't
     // have to reopen it (and cut off what is still buffered)
-    if (++s_silent > LINGER_BLOCKS) return false;
+    if (++s_silent > LINGER_BLOCKS * s_khz / 16) return false;
     memset(s_pcm, 0, sizeof(s_pcm));
     s_pcm_len = sizeof(s_pcm);
     s_pcm_pos = 0;
     return true;
-  }
-  for (int k = 0; k < BLOCK_SAMPLES; k++) {
-    int32_t v = acc[k];
-    s_pcm[k] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
   }
   s_pcm_len = sizeof(s_pcm);
   s_pcm_pos = 0;
@@ -181,7 +193,7 @@ void audio_pump(void) {
          (unsigned long)s_dbg_max_gap);
     // the stream died (ran dry, or was preempted): start a fresh one
     s_fed = false;
-    s_open = speaker_stream_open(SpeakerPcmFormat_16kHz_16bit, s_volume);
+    s_open = speaker_stream_open(PCM_FORMAT, s_volume);
     if (!s_open) {
       APP_LOG(APP_LOG_LEVEL_WARNING, "speaker stream reopen failed");
       for (int i = 0; i < NUM_CH; i++) s_ch[i].active = false;
@@ -223,17 +235,28 @@ void audio_play(int channel, int id) {
   if (channel < 0 || channel >= NUM_CH || s_volume == 0) return;
   // (asking whether the watch is muted is slow: only when opening the stream)
   if (!s_open && speaker_is_muted()) return;
+  if (!s_res) {
+    s_res = resource_get_handle(RESOURCE_ID_VOICES);
+    uint16_t head[2];  // clip count, kHz (0: 16)
+    resource_load_byte_range(s_res, 0, (uint8_t *)head, sizeof(head));
+    s_count = head[0];
+    if (head[1]) s_khz = head[1];
+  }
+#if CLIP_TABLE
   if (!s_table) {
     // the clip table, read once: a sound that repeats (the guns) shouldn't
     // go back to flash every time
-    s_res = resource_get_handle(RESOURCE_ID_VOICES);
-    resource_load_byte_range(s_res, 0, (uint8_t *)&s_count, 2);
     s_table = malloc(s_count * sizeof(*s_table));
     if (!s_table) return;
     resource_load_byte_range(s_res, 4, (uint8_t *)s_table, s_count * sizeof(*s_table));
   }
   if (id < 0 || id >= s_count) return;
   const uint32_t *entry = s_table[id];
+#else
+  if (id < 0 || id >= s_count) return;
+  uint32_t entry[2];
+  resource_load_byte_range(s_res, 4 + id * sizeof(entry), (uint8_t *)entry, sizeof(entry));
+#endif
 
   Channel *c = &s_ch[channel];
   c->offset = entry[0];
@@ -250,7 +273,7 @@ void audio_play(int channel, int id) {
     speaker_set_finish_callback(finished, NULL);
     s_dbg_written = s_dbg_full_at = s_dbg_max_gap = s_dbg_last = 0;
 #endif
-    s_open = speaker_stream_open(SpeakerPcmFormat_16kHz_16bit, s_volume);
+    s_open = speaker_stream_open(PCM_FORMAT, s_volume);
     ALOG("spk open -> %d", (int)s_open);
     if (!s_open) {
       APP_LOG(APP_LOG_LEVEL_WARNING, "speaker stream open failed");

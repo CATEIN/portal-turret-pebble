@@ -56,7 +56,7 @@ function roomFromOld(old) {
 }
 
 function settings() {
-  var s = { showTime: true, dial24: false, quietSleep: true, volume: 70, seeChance: 25, defectChance: 15, explodeChance: 100, fireChance: 50,
+  var s = { showTime: true, dial24: false, quietSleep: true, darkRoom: false, volume: duo() ? 0 : 70, seeChance: 25, defectChance: 15, explodeChance: 100, fireChance: 50,
             room: defaultRoom() };
   try {
     var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
@@ -66,6 +66,7 @@ function settings() {
       if (typeof saved.showTime === 'boolean') s.showTime = saved.showTime;
       if (typeof saved.dial24 === 'boolean') s.dial24 = saved.dial24;
       if (typeof saved.quietSleep === 'boolean') s.quietSleep = saved.quietSleep;
+      if (typeof saved.darkRoom === 'boolean') s.darkRoom = saved.darkRoom;
       if (typeof saved.volume === 'number') s.volume = saved.volume;
       if (typeof saved.seeChance === 'number') s.seeChance = saved.seeChance;
       if (typeof saved.defectChance === 'number') s.defectChance = saved.defectChance;
@@ -82,10 +83,34 @@ function settings() {
   return s;
 }
 
+// the connected watch's platform ('emery', 'flint', ...), or '' if unknown
+function platform() {
+  try {
+    var info = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
+    return (info && info.platform) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// a black and white watch (the Pebble 2 Duo), where the darker room setting
+// applies
+function blackAndWhite() {
+  return ['aplite', 'diorite', 'flint'].indexOf(platform()) >= 0;
+}
+
+// the Pebble 2 Duo: it can play the sounds, but the animation lags while it
+// does, so they start off (as default_settings() on the watch does)
+function duo() {
+  return platform() === 'flint';
+}
+
 Pebble.addEventListener('showConfiguration', function () {
   var s = settings();
   s.defaultRoom = defaultRoom();
   s.lite = LITE;
+  s.bw = blackAndWhite();
+  s.duo = duo();
   Pebble.openURL('data:text/html;charset=utf-8,' + encodeURIComponent(settingsPage(s, view)));
 });
 
@@ -102,6 +127,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
     showTime: !!s.showTime,
     dial24: !!s.dial24,
     quietSleep: !!s.quietSleep,
+    darkRoom: !!s.darkRoom,
     volume: Math.max(0, Math.min(100, Math.round(+s.volume || 0))),
     seeChance: Math.max(0, Math.min(100, Math.round(+s.seeChance || 0))),
     defectChance: Math.max(0, Math.min(100, Math.round(+s.defectChance || 0))),
@@ -115,6 +141,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
     SHOW_TIME: clean.showTime ? 1 : 0,
     DIAL_24: clean.dial24 ? 1 : 0,
     QUIET_SLEEP: clean.quietSleep ? 1 : 0,
+    DARK_ROOM: clean.darkRoom ? 1 : 0,
     VOLUME: clean.volume,
     SEE_CHANCE: clean.seeChance,
     ROOM: clean.room

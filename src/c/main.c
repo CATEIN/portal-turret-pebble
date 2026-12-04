@@ -232,7 +232,7 @@ static char s_time_buf[8];
 #define TILE_DARK 0x0F
 
 #define SETTINGS_KEY 1
-#define SETTINGS_VERSION 8
+#define SETTINGS_VERSION 9
 
 typedef struct __attribute__((packed)) {
   uint8_t version;
@@ -245,7 +245,15 @@ typedef struct __attribute__((packed)) {
   uint8_t fire_chance;         // 0..100: % of times it catches fire first (and then blows up)
   uint8_t dial_24;             // the hour hand goes round once a day: a wedge per hour
   uint8_t quiet_sleep;         // during Quiet Time, flicks don't wake the turret
+  uint8_t dark_room;           // black and white watches: the darker room
 } Settings;
+
+// version 8: no darker room
+typedef struct __attribute__((packed)) {
+  uint8_t version, show_time, volume;
+  uint8_t room[ROOM_TILES];
+  uint8_t see_chance, defect_chance, explode_chance, fire_chance, dial_24, quiet_sleep;
+} SettingsV8;
 
 // version 7: no Quiet Time setting
 typedef struct __attribute__((packed)) {
@@ -303,7 +311,11 @@ static void default_settings(void) {
   memset(&s_cfg, 0, sizeof(s_cfg));
   s_cfg.version = SETTINGS_VERSION;
   s_cfg.show_time = 1;
+#ifdef PBL_PLATFORM_FLINT
+  s_cfg.volume = 0;  // the Pebble 2 Duo: playing sound makes the animation lag
+#else
   s_cfg.volume = 70;
+#endif
   s_cfg.see_chance = 25;
   s_cfg.defect_chance = 15;
   s_cfg.explode_chance = 100;
@@ -343,11 +355,14 @@ static void room_from_old(const uint8_t *old) {
 
 static void load_settings(void) {
   default_settings();
-  union { Settings v8; SettingsV7 v7; SettingsV6 v6; SettingsV5 v5; SettingsV4 v4; SettingsV3 v3;
+  union { Settings v9; SettingsV8 v8; SettingsV7 v7; SettingsV6 v6; SettingsV5 v5; SettingsV4 v4; SettingsV3 v3;
           SettingsV2 v2; SettingsV1 v1; } saved;
   int n = persist_read_data(SETTINGS_KEY, &saved, sizeof(saved));
-  if (n == (int)sizeof(Settings) && saved.v8.version == SETTINGS_VERSION) {
-    s_cfg = saved.v8;
+  if (n == (int)sizeof(Settings) && saved.v9.version == SETTINGS_VERSION) {
+    s_cfg = saved.v9;
+  } else if (n == (int)sizeof(SettingsV8) && saved.v8.version == 8) {
+    memcpy(&s_cfg, &saved.v8, sizeof(SettingsV8));  // the same, up to the new field
+    s_cfg.version = SETTINGS_VERSION;
   } else if (n == (int)sizeof(SettingsV7) && saved.v7.version == 7) {
     s_cfg.show_time = saved.v7.show_time;
     s_cfg.volume = saved.v7.volume;
@@ -399,6 +414,9 @@ static void load_settings(void) {
     }
     room_from_old(old);
   }
+#ifdef DEBUG_DARK_ROOM
+  s_cfg.dark_room = 1;
+#endif
 #ifdef STORE_ROOM
   // a showcase room: dark chamber, a white band on the wall, checkered floor
   for (int i = 0; i < ROOM_TILES; i++) s_cfg.room[i] = TILE_DARK;
@@ -455,6 +473,12 @@ static void release_model(void) {
   s_items_tmp = NULL;
 }
 
+#ifdef PBL_BW
+static int32_t bw_level(int32_t r, int32_t g, int32_t b);
+static int32_t s_bw_gain;
+#define BW_MODEL_MEAN 125  // the regular turret's (see s_bw_gain)
+#endif
+
 static bool ensure_model(void) {
   if (s_body) return true;
   if (!s_hdr_ok) return false;
@@ -510,6 +534,20 @@ static bool ensure_model(void) {
     normals[(st + i) * 3 + 1] = normals[i * 3 + 1];
     normals[(st + i) * 3 + 2] = normals[i * 3 + 2];
   }
+#ifdef PBL_BW
+  int32_t sum_l = 0, cnt_l = 0;
+  for (int i = 0; i < nt; i++) {
+    const uint8_t *c = s_hdr.pal[tris[i].col < MAX_PAL ? tris[i].col : 0];
+    if (c[3] & PAL_EMISSIVE) continue;
+    sum_l += bw_level(c[0], c[1], c[2]);
+    cnt_l++;
+  }
+  s_bw_gain = 256;
+  if (cnt_l && sum_l < BW_MODEL_MEAN * cnt_l) {
+    s_bw_gain = BW_MODEL_MEAN * 256 * cnt_l / sum_l;
+    if (s_bw_gain > 640) s_bw_gain = 640;
+  }
+#endif
   s_verts = verts;
   s_tris = tris;
   s_normals = normals;
@@ -953,8 +991,56 @@ static const uint8_t BAYER[16] = {
 #define AMBIENT 90
 #define DIFFUSE 190
 
+#ifdef PBL_BW
+// Black and white screens (the Pebble 2 Duo): the frame buffer has a bit per
+// pixel. Everything is still drawn with Pebble colour bytes; each pixel is
+// lit when the colour's brightness beats the 4x4 pattern there. Patterns made
+// below are already black and white, from the mixed colours' brightness.
+
+// brightness (0..256) of r, g, b (0..255): halfway between luma and the
+// brightest channel, so reds (the eye, the laser) still read as lit
+static int32_t bw_level(int32_t r, int32_t g, int32_t b) {
+  int32_t mx = r > g ? r : g;
+  if (b > mx) mx = b;
+  return ((77 * r + 150 * g + 29 * b) / 256 + mx) * 256 / 510;
+}
+
+static uint8_t s_bw_lum[64];  // brightness of each colour, 0..16
+// the model's brightness scale (/256): the defective turret is dark grey
+// metal, half as bright as the regular one's white shell, and in black and
+// white that's a lump of dark dither. Each model is brought to the regular
+// turret's average brightness instead (which leaves that one as it is).
+static int32_t s_bw_gain = 256;
+
+static void init_bw(void) {
+  for (int c = 0; c < 64; c++) {
+    int32_t v = bw_level(((c >> 4) & 3) * 85, ((c >> 2) & 3) * 85, (c & 3) * 85);
+    s_bw_lum[c] = (uint8_t)((v * 16 + 128) / 256);
+  }
+}
+
+// a black and white pattern: lit where brightness (0..256) beats the threshold
+static void bw_pattern(int32_t v, uint8_t pat[16]) {
+  int32_t lvl = (v * 16 + 128) / 256;
+  for (int t = 0; t < 16; t++) pat[t] = BAYER[t] < lvl ? GColorWhiteARGB8 : GColorBlackARGB8;
+}
+
+static int32_t bw_of(GColor c) { return s_bw_lum[c.argb & 63] * 16; }
+#endif
+
 // colour c (r, g, b) lit at inten/256, dithered
 static void build_pattern(const uint8_t *c, int32_t inten, uint8_t pat[16]) {
+#ifdef PBL_BW
+  // Four flat tones, so each face of the shell reads as one clean surface
+  // rather than a dither gradient: white, light, mid and dark grey. In the
+  // darker room they're all half grey and up, brighter than the room, so the
+  // turret stands out from it.
+  int32_t v = bw_level(c[0], c[1], c[2]) * inten / 256 * s_bw_gain / 256;
+  int32_t t = v >= 150 ? 3 : v >= 95 ? 2 : v >= 50 ? 1 : 0;
+  static const uint8_t TONES[2][4] = { { 4, 7, 11, 16 }, { 8, 10, 13, 16 } };
+  bw_pattern(TONES[s_cfg.dark_room ? 1 : 0][t] * 16, pat);
+  return;
+#endif
   int32_t lo[3], fr[3];
   for (int i = 0; i < 3; i++) {
     int32_t v = c[i] * inten / 256;
@@ -1005,6 +1091,10 @@ static const uint8_t *shade(uint8_t pal_idx, int32_t nx, int32_t ny, int32_t nz)
 
 // dither of two palette colours: `mix`/16 of b over a
 static void mix_pattern(GColor a, GColor b, int mix, uint8_t pat[16]) {
+#ifdef PBL_BW
+  bw_pattern((bw_of(a) * (16 - mix) + bw_of(b) * mix) / 16, pat);
+  return;
+#endif
   for (int t = 0; t < 16; t++) pat[t] = BAYER[t] < mix ? b.argb : a.argb;
 }
 
@@ -1022,6 +1112,56 @@ static void cache_rows(GBitmap *fb) {
   }
 }
 
+#ifdef PBL_BW
+// 1 bit a pixel, the leftmost pixel in the lowest bit
+static inline void put_px(int y, int x, uint8_t c) {
+  uint8_t m = 1 << (x & 7);
+  if (s_bw_lum[c & 63] > BAYER[(y & 3) * 4 + (x & 3)]) s_row_data[y][x >> 3] |= m;
+  else s_row_data[y][x >> 3] &= ~m;
+}
+
+// row y & 3 (p) of a pattern as a byte of pixels: 4, twice
+static inline uint8_t row_bits(int y, const uint8_t *p) {
+  const uint8_t *th = &BAYER[(y & 3) * 4];
+  uint8_t bits = 0;
+  for (int i = 0; i < 4; i++) if (s_bw_lum[p[i] & 63] > th[i]) bits |= 1 << i;
+  return bits | bits << 4;
+}
+
+// While the turret is drawn, the pixels it covers are also marked here (a bit
+// a pixel, bytes lined up with the frame buffer's), to outline it afterwards.
+static uint8_t *s_cov;
+static int32_t s_cov_y0, s_cov_y1, s_cov_b0, s_cov_w;  // rows y0..y1, bytes b0..b0+w-1
+
+static void __attribute__((noinline)) fill_bits(int y, int32_t x0, int32_t x1, uint8_t bits) {
+  if (x0 > x1) return;
+  uint8_t *row = s_row_data[y];
+  int32_t b0 = x0 >> 3, b1 = x1 >> 3;
+  uint8_t m0 = (uint8_t)(0xFF << (x0 & 7)), m1 = (uint8_t)(0xFF >> (7 - (x1 & 7)));
+  if (s_cov && y >= s_cov_y0 && y <= s_cov_y1 && b0 >= s_cov_b0 && b1 < s_cov_b0 + s_cov_w) {
+    uint8_t *cr = s_cov + (y - s_cov_y0) * s_cov_w - s_cov_b0;
+    if (b0 == b1) {
+      cr[b0] |= m0 & m1;
+    } else {
+      cr[b0] |= m0;
+      for (int32_t b = b0 + 1; b < b1; b++) cr[b] = 0xFF;
+      cr[b1] |= m1;
+    }
+  }
+  if (b0 == b1) {
+    uint8_t m = m0 & m1;
+    row[b0] = (row[b0] & ~m) | (bits & m);
+    return;
+  }
+  row[b0] = (row[b0] & ~m0) | (bits & m0);
+  for (int32_t b = b0 + 1; b < b1; b++) row[b] = bits;
+  row[b1] = (row[b1] & ~m1) | (bits & m1);
+}
+
+static inline void fill_span(int y, int32_t x0, int32_t x1, const uint8_t *p) {
+  fill_bits(y, x0, x1, row_bits(y, p));
+}
+#else
 static inline void put_px(int y, int x, uint8_t c) {
   s_row_data[y][x] = c;
 }
@@ -1043,6 +1183,7 @@ static inline void fill_span(int y, int32_t x0, int32_t x1, const uint8_t *p) {
   }
   for (; x <= x1; x++) row[x] = p[x & 3];
 }
+#endif
 
 // dx/dy in 16.16 (dy > 0). No 64-bit division: there is no hardware for it,
 // so it goes through a 32-bit reciprocal and a multiply instead.
@@ -1070,6 +1211,10 @@ static void raster_tri(GBitmap *fb, int fb_h, const ScreenVert *a,
   int64_t d02 = slope(c->x - a->x, c->y - a->y);
   int64_t d01 = b->y > a->y ? slope(b->x - a->x, b->y - a->y) : 0;
   int64_t d12 = c->y > b->y ? slope(c->x - b->x, c->y - b->y) : 0;
+#ifdef PBL_BW
+  uint8_t bits[4];  // the pattern's rows as pixel bytes, once per triangle
+  for (int r = 0; r < 4; r++) bits[r] = row_bits(r, &pat[r * 4]);
+#endif
 
   for (int32_t y = y_start; y < y_end; y++) {
     int32_t yc = (y << 8) + 128;
@@ -1086,16 +1231,69 @@ static void raster_tri(GBitmap *fb, int fb_h, const ScreenVert *a,
     if (x0 < s_row_min[y]) x0 = s_row_min[y];
     if (x1 > s_row_max[y]) x1 = s_row_max[y];
     if (x0 > x1) continue;
+#ifdef PBL_BW
+    uint8_t p = bits[y & 3];
+#define FILL fill_bits
+#else
     const uint8_t *p = &pat[(y & 3) * 4];
+#define FILL fill_span
+#endif
     if (masked && s_mask_l[y] <= s_mask_r[y]) {
       int32_t ml = s_mask_l[y], mr = s_mask_r[y];
-      fill_span(y, x0, x1 < ml - 1 ? x1 : ml - 1, p);
-      fill_span(y, x0 > mr + 1 ? x0 : mr + 1, x1, p);
+      int32_t xl = x1 < ml - 1 ? x1 : ml - 1, xr = x0 > mr + 1 ? x0 : mr + 1;
+      if (x0 <= xl) FILL(y, x0, xl, p);
+      if (xr <= x1) FILL(y, xr, x1, p);
     } else {
-      fill_span(y, x0, x1, p);
+      FILL(y, x0, x1, p);
+    }
+#undef FILL
+  }
+}
+
+#ifdef PBL_BW
+// Black and white: the turret's silhouette gets a 1-pixel black outline, or
+// its white shell would melt into the grey walls: black where a pixel isn't
+// the turret's (s_cov) but one of its 8 neighbours is. And where the turret
+// is only 1 or 2 pixels wide (its legs), it is drawn solid white: a grey
+// dither of it would light every other pixel and read as nothing.
+// the pixels of byte j in coverage row r (or none) and their left and right
+// neighbours
+static inline uint8_t near(const uint8_t *r, int32_t j, int32_t w) {
+  if (!r) return 0;
+  return r[j] | (uint8_t)(r[j] << 1) | (j > 0 ? r[j - 1] >> 7 : 0)
+       | (r[j] >> 1) | (j + 1 < w ? (uint8_t)(r[j + 1] << 7) : 0);
+}
+
+static void outline_cov(const uint8_t *cov) {
+  int32_t w = s_cov_w;
+  for (int32_t y = s_cov_y0; y <= s_cov_y1; y++) {
+    const uint8_t *m = cov + (y - s_cov_y0) * w;
+    const uint8_t *up = y > s_cov_y0 ? m - w : NULL;
+    const uint8_t *dn = y < s_cov_y1 ? m + w : NULL;
+    uint8_t *row = s_row_data[y] + s_cov_b0;
+    uint8_t prev = 0, v = m[0] | (up ? up[0] : 0) | (dn ? dn[0] : 0);
+    for (int32_t j = 0; j < w; j++) {
+      uint8_t next = j + 1 < w ? m[j + 1] | (up ? up[j + 1] : 0) | (dn ? dn[j + 1] : 0) : 0;
+      // pixel i is bit i: its left neighbour is bit i - 1
+      uint8_t d = v | (uint8_t)(v << 1) | (prev >> 7) | (v >> 1) | (uint8_t)(next << 7);
+      // the turret's own pixels 1 and 2 to the left and right
+      uint8_t ml = j > 0 ? m[j - 1] : 0, mr = j + 1 < w ? m[j + 1] : 0, c = m[j];
+      uint8_t l1 = (uint8_t)(c << 1) | (ml >> 7), l2 = (uint8_t)(c << 2) | (ml >> 6);
+      uint8_t l3 = (uint8_t)(c << 3) | (ml >> 5);
+      uint8_t r1 = (c >> 1) | (uint8_t)(mr << 7), r2 = (c >> 2) | (uint8_t)(mr << 6);
+      uint8_t r3 = (c >> 3) | (uint8_t)(mr << 5);
+      uint8_t thin = c & ~((l1 & l2 & l3) | (l1 & l2 & r1) | (l1 & r1 & r2) | (r1 & r2 & r3));
+      // and a pixel the triangles missed in such a thin line (no turret
+      // either side, but above and below it) is filled in
+      uint8_t gap = ~c & ~l1 & ~r1 & near(up, j, w) & near(dn, j, w);
+      row[j] = (row[j] & ~(d & ~c & ~gap)) | thin | gap;
+      prev = v;
+      v = next;
     }
   }
 }
+
+#endif
 
 // A triangle's depth key: its corners' summed depth, from the nearest
 // triangle's, scaled into 16 bits. Worked out again when needed rather than
@@ -1241,6 +1439,24 @@ static void rot_make(Rot *r, int32_t yaw, int32_t pitch) {
   r->wc = cos_lookup(yaw);
 }
 
+// triangle idx's normal (x127) in camera space: the panels' scan turn, the
+// fall's roll, then the view's yaw
+static void tri_normal(int idx, const Rot *rot, int32_t *nx, int32_t *ny, int32_t *nz) {
+  const int8_t *nm = &s_normals[idx * 3];
+  int32_t mx = nm[0], my = nm[1], mz = nm[2];
+  uint8_t g = s_vgroup[s_tris[idx].v[0]];
+  if (rot && (g == 1 || g == 2)) rot_apply(rot, &mx, &my, &mz);
+  if (s_roll_on) {
+    int32_t lx = (mx * s_roll_c - my * s_roll_s) / TRIG_MAX_RATIO;
+    my = (mx * s_roll_s + my * s_roll_c) / TRIG_MAX_RATIO;
+    mx = lx;
+  }
+  int32_t ys = s_cam.ys, yc = s_cam.yc;
+  *nx = (mx * yc + mz * ys) / TRIG_MAX_RATIO;
+  *nz = (-mx * ys + mz * yc) / TRIG_MAX_RATIO;
+  *ny = my;
+}
+
 static void render_model(GBitmap *fb, GRect bounds, float wings) {
   const ModelHeader *h = &s_hdr;
   float iv = 1.0f / h->vscale;
@@ -1279,6 +1495,7 @@ static void render_model(GBitmap *fb, GRect bounds, float wings) {
   int32_t W = bounds.size.w, H = bounds.size.h;
   int n = 0;
   uint32_t dmin = UINT32_MAX, dmax = 0;
+  int32_t bx0 = INT32_MAX, bx1 = INT32_MIN, by0 = INT32_MAX, by1 = INT32_MIN;  // drawn, 24.8
   bool cull = h->flags & FLAG_CULL;
   for (int i = 0; i < h->ntris; i++) {
     const ModelTri *t = &s_tris[i];
@@ -1301,6 +1518,10 @@ static void render_model(GBitmap *fb, GRect bounds, float wings) {
     if (maxx < 0 || maxy < 0 || minx > (W << 8) || miny > (H << 8)) continue;
     // hidden behind the eye?
     if (s_mask_on && in_mask(a) && in_mask(b) && in_mask(c)) continue;
+    if (minx < bx0) bx0 = minx;
+    if (maxx > bx1) bx1 = maxx;
+    if (miny < by0) by0 = miny;
+    if (maxy > by1) by1 = maxy;
     uint32_t depth = (uint32_t)(a->z + b->z + c->z);
     if (depth < dmin) dmin = depth;
     if (depth > dmax) dmax = depth;
@@ -1313,30 +1534,56 @@ static void render_model(GBitmap *fb, GRect bounds, float wings) {
   sort_items(s_items, s_items_tmp, n);
 
   int fb_h = gbitmap_get_bounds(fb).size.h;
-  int32_t ys = s_cam.ys, yc = s_cam.yc;
+#ifdef PBL_BW
+  // the outline: from a mask of what the turret covers, a pixel round it
+  // (the turret's box on screen, and a pixel more). It goes in the sort's
+  // spare half, done with now, if it fits; else on the heap; without the RAM
+  // (the turret filling the screen, mid-zoom) it goes without.
+  s_cov = NULL;
+  bool cov_own = false;
+  if (n) {
+    int32_t y0 = (by0 >> 8) - 1, y1 = (by1 >> 8) + 1, x0 = (bx0 >> 8) - 1, x1 = (bx1 >> 8) + 1;
+    if (y0 < 0) y0 = 0;
+    if (y1 > fb_h - 1) y1 = fb_h - 1;
+    if (y1 > MAX_ROWS - 1) y1 = MAX_ROWS - 1;
+    if (x0 < 0) x0 = 0;
+    if (x1 > W - 1) x1 = W - 1;
+    if (y0 <= y1 && x0 <= x1) {
+      s_cov_y0 = y0;
+      s_cov_y1 = y1;
+      s_cov_b0 = x0 >> 3;
+      s_cov_w = (x1 >> 3) - s_cov_b0 + 1;
+      size_t size = (size_t)(s_cov_y1 - s_cov_y0 + 1) * s_cov_w;
+      if (size <= sizeof(uint16_t) * s_hdr.ntris) {
+        s_cov = (uint8_t *)s_items_tmp;
+        memset(s_cov, 0, size);
+      } else {
+        s_cov = calloc(size, 1);
+        cov_own = true;
+      }
+    }
+  }
+#endif
   for (int k = n - 1; k >= 0; k--) {  // far first (the largest depth)
     int idx = s_items[k];
     const ModelTri *t = &s_tris[idx];
     if ((k & 255) == 0) audio_pump();
-    const int8_t *nm = &s_normals[idx * 3];
-    int32_t mx = nm[0], my = nm[1], mz = nm[2];
-    uint8_t g = s_vgroup[t->v[0]];
-    if (scan && (g == 1 || g == 2)) rot_apply(&rot, &mx, &my, &mz);
-    if (s_roll_on) {
-      int32_t lx = (mx * s_roll_c - my * s_roll_s) / TRIG_MAX_RATIO;
-      my = (mx * s_roll_s + my * s_roll_c) / TRIG_MAX_RATIO;
-      mx = lx;
-    }
-    // rotate the normal by the same yaw as the vertices
-    int32_t nx = (mx * yc + mz * ys) / TRIG_MAX_RATIO;
-    int32_t nz = (-mx * ys + mz * yc) / TRIG_MAX_RATIO;
-    int32_t ny = my;
+    int32_t nx, ny, nz;
+    tri_normal(idx, scan ? &rot : NULL, &nx, &ny, &nz);
     if (nz < 0) {  // a two-sided face seen from behind: light its back
       nx = -nx; ny = -ny; nz = -nz;
     }
     const uint8_t *pat = shade(t->col, nx, ny, nz);
     raster_tri(fb, fb_h, &s_sv[t->v[0]], &s_sv[t->v[1]], &s_sv[t->v[2]], pat, true);
   }
+#ifdef PBL_BW
+  if (s_cov) {
+    uint8_t *cov = s_cov;
+    s_cov = NULL;  // (nothing else drawn marks it)
+    outline_cov(cov);
+    if (cov_own) free(cov);
+  }
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -1381,6 +1628,10 @@ static void fill_wedge(GBitmap *fb, int fb_h, int32_t angle, int32_t half,
 }
 
 static void solid(GColor c, uint8_t pat[16]) {
+#ifdef PBL_BW
+  bw_pattern(bw_of(c), pat);
+  return;
+#endif
   memset(pat, c.argb, 16);
 }
 
@@ -1411,10 +1662,19 @@ static void render_eye(GBitmap *fb) {
   }
 
   // housing: bevelled rim, dark socket, black lens bezel
+#ifdef PBL_BW
+  // black and white: a black rim and a white socket ring, so the eye stands
+  // out from the walls and the time printed on the ring can be read
+  solid(GColorBlack, pat);
+  fill_ring(fb, fb_h, 1160, EYE_OUTER, pat);
+  solid(GColorWhite, pat);
+  fill_ring(fb, fb_h, 1000, 1160, pat);
+#else
   solid(GColorLightGray, pat);
   fill_ring(fb, fb_h, 1160, EYE_OUTER, pat);
   solid(GColorDarkGray, pat);
   fill_ring(fb, fb_h, 1000, 1160, pat);
+#endif
   solid(GColorBlack, pat);
   fill_ring(fb, fb_h, 0, 1000, pat);
 
@@ -1628,17 +1888,39 @@ static void render_room(GBitmap *fb) {
   int32_t wx0 = -(WALL_COLS / 2) * panel - panel / 2;
 
   uint8_t pan_l[16], pan_d[16], fl_l[16], fl_d[16];
+#ifdef PBL_BW
+  uint8_t seam_l = GColorDarkGrayARGB8, seam_d = GColorBlackARGB8;
+  if (s_cfg.dark_room) {
+    // The darker room (a setting): the turret is drawn in half grey and up,
+    // so the room stays below that: dark grey for the light panels, with
+    // black seams, and solid black for the dark ones, with dotted grey seams.
+    bw_pattern(64, pan_l);   // a quarter: an even grid of dots
+    bw_pattern(0, pan_d);
+    bw_pattern(96, fl_l);
+    bw_pattern(0, fl_d);
+    seam_l = GColorBlackARGB8;
+    seam_d = GColorDarkGrayARGB8;
+  } else {
+    // the white turret would vanish against white panels: mid grey ones
+    mix_pattern(GColorDarkGray, GColorLightGray, 6, pan_l);
+    mix_pattern(GColorBlack, GColorDarkGray, 4, pan_d);
+    mix_pattern(GColorDarkGray, GColorLightGray, 10, fl_l);
+    mix_pattern(GColorBlack, GColorDarkGray, 7, fl_d);
+  }
+#else
+  const uint8_t seam_l = GColorDarkGrayARGB8, seam_d = GColorBlackARGB8;
   mix_pattern(GColorLightGray, GColorWhite, 3, pan_l);
   mix_pattern(GColorBlack, GColorDarkGray, 4, pan_d);
   mix_pattern(GColorLightGray, GColorWhite, 11, fl_l);
   mix_pattern(GColorBlack, GColorDarkGray, 7, fl_d);
+#endif
 
   Grid wall = {
     .floor = false, .z = (int32_t)(WALL_Z * iv),
     .a0 = wx0, .b0 = 0, .cell = panel, .b_end = WALL_ROWS * panel,
     .cols = WALL_COLS, .rows = WALL_ROWS, .base = 0,
     .light = pan_l, .dark = pan_d,
-    .seam_l = GColorDarkGrayARGB8, .seam_d = GColorBlackARGB8,
+    .seam_l = seam_l, .seam_d = seam_d,
   };
   render_grid(fb, fb_h, &wall);
 
@@ -1647,7 +1929,7 @@ static void render_room(GBitmap *fb) {
     .a0 = wx0, .b0 = wall.z, .cell = tile, .b_end = (int32_t)(FLOOR_NEAR * iv),
     .cols = FLOOR_COLS, .rows = FLOOR_ROWS, .base = WALL_COLS * WALL_ROWS,
     .light = fl_l, .dark = fl_d,
-    .seam_l = GColorLightGrayARGB8, .seam_d = GColorBlackARGB8,
+    .seam_l = GColorLightGrayARGB8, .seam_d = seam_d,
   };
   render_grid(fb, fb_h, &floor);
 
@@ -1686,6 +1968,9 @@ static void render_room(GBitmap *fb) {
 static ResHandle s_cu_res;
 static uint16_t s_cu_w, s_cu_h, s_cu_stride;
 static uint8_t s_cu_pal[16];
+#ifdef PBL_BW
+static uint8_t s_cu_bw[16];  // each palette entry: 0 nothing, 1 black, 2 white
+#endif
 static bool s_cu_ok;
 
 static void load_closeup(void) {
@@ -1696,6 +1981,12 @@ static void load_closeup(void) {
   s_cu_h = head[2] | head[3] << 8;
   s_cu_stride = (s_cu_w + 1) / 2;
   memcpy(s_cu_pal, head + 4, 16);
+#ifdef PBL_BW
+  // (the black and white watch's picture is only black and white already)
+  for (int i = 0; i < 16; i++) {
+    s_cu_bw[i] = !s_cu_pal[i] ? 0 : s_bw_lum[s_cu_pal[i] & 63] >= 8 ? 2 : 1;
+  }
+#endif
   s_cu_ok = s_cu_ok && s_cu_w <= MAX_ROWS
             && resource_size(s_cu_res) == CU_HEAD + (size_t)s_cu_stride * s_cu_h;
 }
@@ -1736,7 +2027,13 @@ static int closeup_level(void) {
   return a <= 0 ? 0 : (int)(a * 16 + 0.5f);
 }
 
-#define CU_CHUNK 16  // picture rows read from flash at a time
+// picture rows read from flash at a time (fewer with 64KB of RAM: the
+// Pebble 2 Duo needs the room for its speaker)
+#ifdef BIG_RAM
+#define CU_CHUNK 16
+#else
+#define CU_CHUNK 8
+#endif
 
 static void render_closeup(int fb_h, int level) {
   static uint8_t rows[1][CU_CHUNK * ((MAX_ROWS + 1) / 2)];
@@ -1760,6 +2057,9 @@ static void render_closeup(int fb_h, int level) {
     }
     const uint8_t *row = rows[0] + (vy - first) * s_cu_stride;
     const uint8_t *bayer = &BAYER[(y & 3) * 4];
+#ifdef PBL_BW
+    uint8_t *fbrow = s_row_data[y];
+#endif
     int32_t x0 = s_row_min[y], x1 = s_row_max[y];
     // the eye gets drawn over the middle: skip it
     int32_t ml = s_mask_l[y], mr = s_mask_r[y];
@@ -1773,8 +2073,14 @@ static void render_closeup(int fb_h, int level) {
       if (bayer[x & 3] >= level) continue;
       int32_t ux = u >> 16;
       if (u < 0 || ux >= s_cu_w) continue;
+#ifdef PBL_BW
+      uint8_t v = s_cu_bw[(row[ux >> 1] >> ((ux & 1) * 4)) & 15];
+      if (v == 2) fbrow[x >> 3] |= 1 << (x & 7);
+      else if (v) fbrow[x >> 3] &= ~(1 << (x & 7));
+#else
       uint8_t col = s_cu_pal[(row[ux >> 1] >> ((ux & 1) * 4)) & 15];
       if (col) put_px(y, x, col);
+#endif
     }
     if ((y & 31) == 0) audio_pump();
   }
@@ -1833,8 +2139,14 @@ static void render_laser(GBitmap *fb) {
   project(ex, ey, ez, &a);
   project(x1, y1, z1, &b);
   uint8_t glow[16], core[16];
+#ifdef PBL_BW
+  // no red to stand out with: a white beam edged in black shows on any wall
+  solid(GColorBlack, glow);
+  solid(GColorWhite, core);
+#else
   solid(GColorBulgarianRose, glow);
   solid(GColorDarkCandyAppleRed, core);
+#endif
   beam(fb, fb_h, &a, &b, 3 * 256, glow);
   beam(fb, fb_h, &a, &b, 256 + 128, core);
   if (hit) {
@@ -2175,6 +2487,14 @@ static void render_damage(int fb_h) {
   if (band > MAX_ROWS / 2) band = MAX_ROWS / 2;
   // colour by distance to the nearest edge and dither cell, worked out once:
   // 0 = leave the pixel alone
+#ifdef PBL_BW
+  // no red: it closes in black, where the pattern is under the level for
+  // that distance (a byte a distance, not a table: RAM for the speaker)
+  static uint8_t lvl[MAX_ROWS / 2];
+  for (int32_t e = 0; e < band; e++) lvl[e] = full * (band - e) / band;
+#define DMG(x, e) do { \
+    if (bay[(x) & 3] < lvl[e]) s_row_data[y][(x) >> 3] &= ~(1 << ((x) & 7)); } while (0)
+#else
   static uint8_t col[4][4][MAX_ROWS / 2];  // [y & 3][x & 3][distance]
   for (int32_t e = 0; e < band; e++) {
     int32_t l = full * (band - e) / band;
@@ -2183,32 +2503,37 @@ static void render_damage(int fb_h) {
       col[k >> 2][k & 3][e] = b < l ? (b < l / 2 ? GColorRedARGB8 : GColorDarkCandyAppleRedARGB8) : 0;
     }
   }
+#define DMG(x, e) do { uint8_t v_ = c[(x) & 3][e]; if (v_) put_px(y, x, v_); } while (0)
+#endif
   for (int y = 0; y < fb_h && y < MAX_ROWS; y++) {
     if ((y & 31) == 0) audio_pump();
     int32_t x0 = s_row_min[y], x1 = s_row_max[y];
     int32_t dy = y < fb_h - 1 - y ? y : fb_h - 1 - y;
+#ifdef PBL_BW
+    const uint8_t *bay = &BAYER[(y & 3) * 4];
+#else
     const uint8_t (*c)[MAX_ROWS / 2] = col[y & 3];
+#endif
     // the sides: distance to the left or right edge (up to dy, then dy)
     int32_t side = band < dy ? band : dy;
     int32_t w = (x1 - x0 + 2) / 2;
     if (side > w) side = w;
     for (int32_t d = 0; d < side; d++) {
       int32_t xl = x0 + d, xr = x1 - d;
-      uint8_t v = c[xl & 3][d];
-      if (v) put_px(y, xl, v);
-      v = c[xr & 3][d];
-      if (v) put_px(y, xr, v);
+      DMG(xl, d);
+      DMG(xr, d);
     }
     // top and bottom rows: the middle is all dy from the edge
     if (dy < band) {
-      uint8_t m[4] = { c[0][dy], c[1][dy], c[2][dy], c[3][dy] };
-      if (!(m[0] | m[1] | m[2] | m[3])) continue;
-      for (int32_t x = x0 + side; x <= x1 - side; x++) {
-        uint8_t v = m[x & 3];
-        if (v) put_px(y, x, v);
-      }
+#ifdef PBL_BW
+      if (!lvl[dy]) continue;
+#else
+      if (!(c[0][dy] | c[1][dy] | c[2][dy] | c[3][dy])) continue;
+#endif
+      for (int32_t x = x0 + side; x <= x1 - side; x++) DMG(x, dy);
     }
   }
+#undef DMG
 }
 
 static void schedule_frame(void);
@@ -2306,6 +2631,13 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     ScreenVert lp;
     eye_pt(TRIG_MAX_ANGLE / 2, 1080, &lp);
     int16_t x = (int16_t)(lp.x >> 8), y = (int16_t)(lp.y >> 8);
+#ifdef PBL_BW
+    // on a white label: the ring is too narrow for the digits alone
+    GSize ts = graphics_text_layout_get_content_size(s_time_buf, s_font, GRect(0, 0, 60, 18),
+                                                     GTextOverflowModeFill, GTextAlignmentCenter);
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_rect(ctx, GRect(x - ts.w / 2 - 3, y - 6, ts.w + 6, 13), 3, GCornersAll);
+#endif
     graphics_context_set_text_color(ctx, GColorBlack);
     graphics_draw_text(ctx, s_time_buf, s_font, GRect(x - 30, y - 10, 60, 18),
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
@@ -2639,6 +2971,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if ((t = dict_find(iter, MESSAGE_KEY_SHOW_TIME))) s_cfg.show_time = t->value->int32 != 0;
   if ((t = dict_find(iter, MESSAGE_KEY_DIAL_24))) s_cfg.dial_24 = t->value->int32 != 0;
   if ((t = dict_find(iter, MESSAGE_KEY_QUIET_SLEEP))) s_cfg.quiet_sleep = t->value->int32 != 0;
+  if ((t = dict_find(iter, MESSAGE_KEY_DARK_ROOM))) s_cfg.dark_room = t->value->int32 != 0;
   if ((t = dict_find(iter, MESSAGE_KEY_VOLUME))) {
     int32_t v = t->value->int32;
     s_cfg.volume = v < 0 ? 0 : v > 100 ? 100 : v;
@@ -2678,6 +3011,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 
 static void init(void) {
   srand(time(NULL));
+#ifdef PBL_BW
+  init_bw();
+#endif
   load_settings();
   roll_type();
   s_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);

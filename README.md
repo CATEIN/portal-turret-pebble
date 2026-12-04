@@ -1,10 +1,10 @@
 # Portal Turret
 
-A Pebble watchface for the colour Pebbles: the turret from Portal, with its eye as the clock.
+A Pebble watchface: the turret from Portal, with its eye as the clock.
 
 - **Pebble Time 2** (emery) and **Pebble Round 2** (gabbro): the full-detail model (about 2000 triangles).
 - **Pebble Time / Time Steel** (basalt) and **Pebble Time Round** (chalk): a lighter model (about 800 triangles), since they give an app half the RAM.
-- Not the black and white Pebbles (the turret doesn't read well in black and white), nor the original Pebble and Pebble Steel.
+- **Pebble 2 Duo** (flint): the same lighter model, dithered to black and white, with a few changes so it reads without colour (an outline round the turret, flat grey tones on it, its thin legs drawn solid white, a white eye ring and time label, a white laser). A setting, Darker room, swaps in a darker room with solid black dark panels and a brighter turret. It talks too: every voice line and sound, at 8 kHz (`resources/voices~flint.bin`), through a slimmed-down player that fits beside the turret in its 64 KB of RAM.
 
 It comes in two versions, built from the same code:
 
@@ -27,7 +27,7 @@ It comes in two versions, built from the same code:
 - **Flick again while it's out** and you knock it over. Like in the game, it topples onto its side firing wildly ("Malfunctioning!", "Ow ow ow ow owww"), then powers down ("Critical error", "I don't blame you"): its eye goes dark and its panels fold. A second later a claw comes down, carries it off and lowers a fresh turret, which powers up and says hello before the view zooms back in.
 - **Sometimes it sees you.** With the "Chance of turret seeing you" setting, a flick can end with the turret finding you mid-scan: "Gotcha!" It swings its panels and laser straight at you (a red glare in its eye), the camera freezes, and it opens fire while red creeps in from the edges of the screen. Flick before the red closes in to knock it over and survive; otherwise it gets you.
 - **Defective turrets** (not in Lite). With the "Chance of a defective turret" setting, a turret can be the defective one from Portal 2: a bare dark frame with its own lines ("Watch and learn, everybody", "I'm not defective!"). It has no bullets: when it spots you it locks on and just clicks ("Uhhh, no bullets. Sorry."), and with the "Chance of it exploding" setting (100% by default) it panics ("No, wait, wait!") and blows itself up, and the claw brings a new turret. With the "Chance of it catching fire" setting it bursts into flames first, panics, and then explodes. A new turret is picked each time the claw brings one, at start-up, and when you change the setting.
-- **It talks** (Time 2 only, through its speaker): 78 voice lines (39 in Lite) picked at random, a different set for each moment and for each kind of turret. It says something when it deploys ("Who's there?", "Activated"), when it goes back to sleep ("Are you still there?", "Nap time"), when it spots you ("Gotcha!", "Hold still"), when it gets you ("Target suppressed", "Oh dear"), and when it's knocked over ("Malfunctioning", "Help!") or shuts down ("I don't blame you"). The defective turret has its own ("Locked and loaded!", "Click click click! Still defective!", "Agggh! I'm on fire!", "Well played"). The real deploy, retract, firing and shutdown sounds play too. Nothing plays when the watch is muted.
+- **It talks** (Time 2 and Pebble 2 Duo, through their speakers): 78 voice lines (39 in Lite) picked at random, a different set for each moment and for each kind of turret. It says something when it deploys ("Who's there?", "Activated"), when it goes back to sleep ("Are you still there?", "Nap time"), when it spots you ("Gotcha!", "Hold still"), when it gets you ("Target suppressed", "Oh dear"), and when it's knocked over ("Malfunctioning", "Help!") or shuts down ("I don't blame you"). The defective turret has its own ("Locked and loaded!", "Click click click! Still defective!", "Agggh! I'm on fire!", "Well played"). The real deploy, retract, firing and shutdown sounds play too. Nothing plays when the watch is muted.
 
 ## Settings
 
@@ -35,7 +35,7 @@ In the Pebble app on your phone, open the watchface's settings:
 
 - **Show the time under the eye** (on by default).
 - **24-hour dial** (off by default): the hour wedge moves a wedge each hour and goes round once a day, midnight at the top, like a 24-hour clock.
-- **Volume** for the voice lines and sounds (Time 2 only). 0% turns them off.
+- **Volume** for the voice lines and sounds (Time 2 and Pebble 2 Duo; 0% by default on the 2 Duo, where playing them makes the animation lag). 0% turns them off.
 - **Sleep during Quiet Time** (on by default): while the watch's Quiet Time is on, flicking your wrist doesn't wake the turret. Either way, on the Time 2 it says goodnight when Quiet Time starts.
 - **Chance of turret seeing you** (0-100%, default 25%): how often a flick ends with the turret spotting you and opening fire.
 - Not in Lite: **chance of a defective turret** (0-100%, default 15%), **chance of it exploding** when it tries to shoot you (default 100%), and **chance of it catching fire** first (default 50%; a burning turret always explodes).
@@ -59,7 +59,7 @@ The voice lines are IMA ADPCM, decoded and mixed on the watch and streamed to th
 You need the Pebble SDK (`pebble` tool, SDK 4.x).
 
     pebble build                           # Portal Turret -> build/portal-turret.pbw
-    pebble install --emulator emery        # or --phone <your phone's IP>
+    pebble install --emulator emery        # or flint for the Pebble 2 Duo, or --phone <your phone's IP>
 
     cd lite                                # Portal Turret Lite -> lite/build/lite.pbw
     pebble build
@@ -89,12 +89,12 @@ The generated files are committed, so this is only needed to change them. The Py
       cp resources/turret_defective~emery.bin resources/turret_defective~gabbro.bin
       venv/bin/python tools/convert_model.py defective/scene.gltf resources/turret_defective.bin 600 --profile defective --legs 0.4
       venv/bin/python tools/render_closeup.py defective/scene.gltf resources/turret_defective~emery.bin resources/closeup_defective --profile defective --platforms emery,gabbro
-      venv/bin/python tools/render_closeup.py defective/scene.gltf resources/turret_defective.bin resources/closeup_defective --profile defective --platforms basalt,chalk
+      venv/bin/python tools/render_closeup.py defective/scene.gltf resources/turret_defective.bin resources/closeup_defective --profile defective --platforms basalt,chalk,flint
 
-- **Close-up pictures** (`resources/closeup~emery.bin`, `~gabbro`, `~basalt` and `~chalk`; needs the unzipped model and the converted models, since each picture is lined up with its watch's mesh): `venv/bin/python tools/render_closeup.py model/scene.gltf resources/turret~emery.bin resources/closeup --platforms emery,gabbro` and `venv/bin/python tools/render_closeup.py model/scene.gltf resources/turret.bin resources/closeup --platforms basalt,chalk`
+- **Close-up pictures** (`resources/closeup~emery.bin`, `~gabbro`, `~basalt`, `~chalk` and `~flint`, the last in black and white; needs the unzipped model and the converted models, since each picture is lined up with its watch's mesh): `venv/bin/python tools/render_closeup.py model/scene.gltf resources/turret~emery.bin resources/closeup --platforms emery,gabbro` and `venv/bin/python tools/render_closeup.py model/scene.gltf resources/turret.bin resources/closeup --platforms basalt,chalk,flint`
 - **Settings page turret** (`src/pkjs/turret_view.js`): `venv/bin/python tools/render_view.py resources/turret~emery.bin src/pkjs/turret_view.js`
-- **Voice lines and sounds** (`resources/voices.bin`, `src/c/voices.h`): save the clips from the Portal Wiki ([turret](https://theportalwiki.com/wiki/Turret_voice_lines), [defective turret](https://theportalwiki.com/wiki/Defective_Turret_voice_lines)) into a folder (file names in `tools/convert_audio.py`), make the explosion and fire sounds with `venv/bin/python tools/make_explosion.py path/to/wavs/explode.wav` and `venv/bin/python tools/make_fire.py path/to/wavs/burn.wav`, then `python3 tools/convert_audio.py path/to/wavs resources/voices.bin resources/voices_lite.bin src/c/voices.h` (`voices.bin` has every clip, `voices_lite.bin` only the regular turret's)
-- **Store screenshots and GIFs** (`store/screenshots/`): `venv/bin/python tools/capture_store.py emery gabbro basalt chalk` (uses the emulator; takes a while)
+- **Voice lines and sounds** (`resources/voices.bin`, `src/c/voices.h`): save the clips from the Portal Wiki ([turret](https://theportalwiki.com/wiki/Turret_voice_lines), [defective turret](https://theportalwiki.com/wiki/Defective_Turret_voice_lines)) into a folder (file names in `tools/convert_audio.py`), make the explosion and fire sounds with `venv/bin/python tools/make_explosion.py path/to/wavs/explode.wav` and `venv/bin/python tools/make_fire.py path/to/wavs/burn.wav`, then `python3 tools/convert_audio.py path/to/wavs resources/voices.bin resources/voices_lite.bin src/c/voices.h` (`voices.bin` has every clip, `voices_lite.bin` only the regular turret's), and the Pebble 2 Duo's 8 kHz bank from it with `venv/bin/python tools/bank_8k.py resources/voices.bin resources/voices~flint.bin`
+- **Store screenshots and GIFs** (`store/screenshots/`): `venv/bin/python tools/capture_store.py emery gabbro basalt chalk flint` (uses the emulator; takes a while)
 - **Store banners** (`store/banner-*.png`): `venv/bin/python tools/make_store_assets.py`
 - **Icon** (`resources/images/menu_icon.png` for the watch's menu, `store/icon-*.png`): `venv/bin/python tools/make_icon.py`
 

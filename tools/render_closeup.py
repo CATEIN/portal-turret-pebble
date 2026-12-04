@@ -7,10 +7,11 @@ the eye and dissolves into its own low-poly model as it zooms out.
 usage: render_closeup.py model/scene.gltf resources/turret.bin resources/closeup
            [--profile NAME] [--platforms a,b,...] [--preview DIR]
 
-Writes resources/closeup~emery.bin, ~gabbro, ~basalt and ~chalk (one
+Writes resources/closeup~emery.bin, ~gabbro, ~basalt, ~chalk and ~flint (one
 resource, a file per platform; the last argument is the name before the ~),
 or only the --platforms named. Use each platform's own mesh for the camera:
-turret~emery.bin for emery and gabbro, the lighter turret.bin for basalt and chalk.
+turret~emery.bin for emery and gabbro, the lighter turret.bin for basalt, chalk
+and flint. The flint (Pebble 2 Duo) picture is black and white only.
 NAME is a profile in tools/models.py (default: turret). Each file:
   u16 width, u16 height, a 16-entry palette of Pebble colour bytes (0b11rrggbb;
   entry 0 is 0 = nothing drawn there), then 4 bits per pixel, rows of
@@ -37,7 +38,9 @@ PLATFORMS = {
     "gabbro": (260, 260, 76.0),
     "basalt": (144, 168, 53.0),
     "chalk": (180, 180, 53.0),
+    "flint": (144, 168, 53.0),  # Pebble 2 Duo: black and white
 }
+BW = {"flint"}              # 1-bit screens: the picture is only black and white
 SS = 4                      # supersampling
 LIGHT = np.array([-90, 150, 180], float)
 AMBIENT, DIFFUSE = 90 / 256, 190 / 256
@@ -186,6 +189,41 @@ def to_pebble(img, filled):
     return out.astype(np.uint8)
 
 
+def bw_level(rgb):
+    """Brightness 0..1 of a colour on a black and white screen, as the watch
+    works it out (bw_level in src/c/main.c): halfway between luma and the
+    brightest channel, so reds still read as lit."""
+    luma = rgb @ np.array([0.299, 0.587, 0.114])
+    return (luma + rgb.max(-1)) / 2 / 255
+
+
+BW_MEAN = 125 / 255  # the regular turret's average brightness (BW_MODEL_MEAN in main.c)
+
+
+def to_pebble_bw(img, filled):
+    """Dither to black (0xC0) and white (0xFF) with the watch's 4x4 pattern.
+
+    A darker turret (the defective one: grimy dark grey metal) is brought up to
+    the regular one's average brightness, as the watch does with its mesh, and
+    then drawn in flat tones from a smoothed picture, as a dither of its grime
+    is only speckle."""
+    h, w = filled.shape
+    lv = bw_level(img)
+    mean = lv[filled].mean() if filled.any() else BW_MEAN
+    if mean < BW_MEAN * 0.9:
+        lv = lv * min(2.5, BW_MEAN / mean)
+        pad = np.pad(lv, 1, mode="edge")
+        lv = sum(pad[dy:dy + h, dx:dx + w] for dy in range(3) for dx in range(3)) / 9
+        tones = np.array([0, 4, 7, 11, 16])
+        lvl = tones[np.digitize(lv, [0.1, 50 / 255, 95 / 255, 150 / 255])]
+    else:
+        lvl = np.round(lv * 16).astype(int)
+    thr = BAYER[np.arange(h)[:, None] % 4, np.arange(w)[None, :] % 4]
+    out = np.where(lvl > thr, 0xFF, 0xC0)
+    out[~filled] = 0
+    return out.astype(np.uint8)
+
+
 def pack4(px):
     """Palette of the 15 most used colours (+ 0 for empty), nearest for the rest."""
     vals, counts = np.unique(px[px != 0], return_counts=True)
@@ -235,7 +273,7 @@ def main():
     for name in names:
         w, h, eye_px = PLATFORMS[name]
         img, filled = render(mesh, profile, height, eye, eye_r, w, h, eye_px)
-        px = to_pebble(img, filled)
+        px = (to_pebble_bw if name in BW else to_pebble)(img, filled)
         path = Path(f"{out}~{name}.bin")
         pal, packed, px = pack4(px)
         path.write_bytes(struct.pack("<HH", w, h) + pal + packed)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Capture the appstore screenshots and flick GIFs from the emulator.
 
-usage: python3 tools/capture_store.py [emery] [gabbro] [basalt] [chalk]   (needs Pillow and the Pebble SDK)
+usage: python3 tools/capture_store.py [emery] [gabbro] [basalt] [chalk] [flint]   (needs Pillow and the Pebble SDK)
 
 For each platform it builds special versions of the face (main.c with a few
 #defines put in front, restored afterwards), installs them on the emulator
@@ -98,7 +98,7 @@ def flick_gif(platform):
 
 
 def main():
-    platforms = sys.argv[1:] or ["emery", "gabbro", "basalt", "chalk"]
+    platforms = sys.argv[1:] or ["emery", "gabbro", "basalt", "chalk", "flint"]
     SHOTS.mkdir(parents=True, exist_ok=True)
     try:
         for p in platforms:

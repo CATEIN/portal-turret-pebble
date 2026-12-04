@@ -1,6 +1,6 @@
 // The phone settings page, opened as a data: URL from showConfiguration.
 // It returns its result through pebblejs://close# as JSON:
-//   { showTime: bool, dial24: bool, quietSleep: bool, volume: 0..100, room: [bit per tile, 1 = dark] }
+//   { showTime: bool, dial24: bool, quietSleep: bool, darkRoom: bool, volume: 0..100, room: [bit per tile, 1 = dark] }
 //
 // The room is drawn with the same camera as the watch's zoomed-out view
 // (tools/render_view.py), so the tiles line up with what the watch shows.
@@ -319,6 +319,8 @@ var SCRIPT = function () {
   dial24.checked = SETTINGS.dial24;
   var quietSleep = document.getElementById('quietSleep');
   quietSleep.checked = SETTINGS.quietSleep;
+  var darkRoom = document.getElementById('darkRoom');
+  if (darkRoom) darkRoom.checked = SETTINGS.darkRoom;
   volume.value = SETTINGS.volume;
   function volText() {
     volLabel.textContent = +volume.value === 0 ? 'Off' : volume.value + '%';
@@ -341,7 +343,8 @@ var SCRIPT = function () {
   });
 
   document.getElementById('save').onclick = function () {
-    var result = { showTime: showTime.checked, dial24: dial24.checked, quietSleep: quietSleep.checked, volume: +volume.value, seeChance: +seeChance.value,
+    var result = { showTime: showTime.checked, dial24: dial24.checked, quietSleep: quietSleep.checked,
+                   darkRoom: darkRoom ? darkRoom.checked : SETTINGS.darkRoom, volume: +volume.value, seeChance: +seeChance.value,
                    room: room };
     if (!SETTINGS.lite) {
       result.defectChance = +document.getElementById('defectChance').value;
@@ -375,12 +378,14 @@ module.exports = function (settings, view) {
 
     '<h2>Sounds</h2><div class="card"><div class="row"><span>Volume</span><span id="vol"></span></div>' +
     '<input type="range" id="volume" min="0" max="100" step="10">' +
-    '<p class="hint">Voice lines and panel sounds, on Pebble Time 2 only. 0% turns them off.</p></div>' +
+    '<p class="hint">Voice lines and panel sounds, on Pebble Time 2 and Pebble 2 Duo. 0% turns them off.' +
+    (settings.duo ? ' On the Pebble 2 Duo they start off: playing them makes the animation lag ' +
+    'quite a bit, as its processor decodes the sound while it draws.' : '') + '</p></div>' +
 
     '<h2>Quiet Time</h2><div class="card"><label class="row" for="quietSleep">' +
     '<span>Sleep during Quiet Time</span><input type="checkbox" id="quietSleep"></label>' +
     '<p class="hint">While your watch\'s Quiet Time is on, flicking your wrist doesn\'t wake the turret. ' +
-    'Either way, it says goodnight when Quiet Time starts (on Pebble Time 2).</p></div>' +
+    'Either way, it says goodnight when Quiet Time starts (on Pebble Time 2 and Pebble 2 Duo).</p></div>' +
 
     '<h2>Turret</h2><div class="card"><div class="row"><span>Chance of turret seeing you</span><span id="see"></span></div>' +
     '<input type="range" id="seeChance" min="0" max="100" step="5">' +
@@ -402,6 +407,11 @@ module.exports = function (settings, view) {
     '<canvas id="room"></canvas>' +
     '<p class="hint">Tap a wall panel or floor tile to switch it between white and black. ' +
     'Hold a tile to split it into 4 small ones; hold the middle, where 4 small ones meet, to join them back.</p>' +
+    (settings.bw ?
+    '<label class="row" for="darkRoom" style="margin-top:16px">' +
+    '<span>Darker room</span><input type="checkbox" id="darkRoom"></label>' +
+    '<p class="hint">On the black and white Pebble 2 Duo: darker walls and floor, solid black dark panels, ' +
+    'and a brighter turret that stands out from them.</p>' : '') +
     '<div class="btns"><button id="white">All white</button><button id="black">All black</button>' +
     '<button id="reset">Default</button></div></div>' +
 

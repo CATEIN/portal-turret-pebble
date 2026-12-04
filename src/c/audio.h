@@ -2,8 +2,8 @@
 
 #include <pebble.h>
 
-// Turret voice lines and sound effects through the speaker (Time 2 only;
-// every call is a no-op on watches without one).
+// Turret voice lines and sound effects through the speaker (Time 2 and
+// Pebble 2 Duo; every call is a no-op on watches without one).
 
 #define AUDIO_CH_VOICE 0
 #define AUDIO_CH_SFX 1

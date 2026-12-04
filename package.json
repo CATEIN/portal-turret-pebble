@@ -1,7 +1,7 @@
 {
   "name": "portal-turret",
   "author": "CATEIN",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "keywords": [
     "pebble-app"
   ],
@@ -16,7 +16,8 @@
       "basalt",
       "chalk",
       "emery",
-      "gabbro"
+      "gabbro",
+      "flint"
     ],
     "watchapp": {
       "watchface": true
@@ -28,6 +29,7 @@
       "SHOW_TIME",
       "DIAL_24",
       "QUIET_SLEEP",
+      "DARK_ROOM",
       "VOLUME",
       "ROOM",
       "SEE_CHANCE",
@@ -62,7 +64,8 @@
           "name": "VOICES",
           "file": "voices.bin",
           "targetPlatforms": [
-            "emery"
+            "emery",
+            "flint"
           ]
         },
         {

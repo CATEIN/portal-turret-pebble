@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- **Pebble 2 Duo** (flint, black and white): Portal Turret and Portal Turret Lite now run on it, with the same turret, room, eye clock and animations as the colour watches, dithered to black and white. The turret gets a thin black outline so it stands out from the walls, is shaded in four flat tones, and its thin legs are drawn solid white so they don't vanish; the defective turret, dark grey metal, is brightened to match the regular one, and its close-up is drawn in flat tones; the eye has a white ring with the time on a white label, and the laser is a white beam edged in black. Being spotted closes in black instead of red. It talks too, through the 2 Duo's speaker: every voice line and sound, at 8 kHz (the Time 2's 16 kHz bank is more than the 2 Duo takes in one app), from a slimmed-down player that fits beside the turret in 64 KB of RAM. The volume starts at 0% there, since the animation lags while sound plays; turn it up in the settings. A new setting, Darker room (off by default), shown only for black and white watches: darker walls and floor, solid black dark panels, and a brighter turret.
+
 ## 1.3.0
 
 - **Quiet Time:** the turret says goodnight when your watch's Quiet Time starts (Time 2), and a new setting, on by default, keeps flicks from waking it while Quiet Time is on.

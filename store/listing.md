@@ -7,7 +7,7 @@ Portal Turret Lite (`lite/package.json`), which leaves out the defective turret.
 
 - **Name:** Portal Turret
 - **Type:** Watchface
-- **Platforms:** Pebble Time / Time Steel (basalt), Pebble Time Round (chalk), Pebble Time 2 (emery), Pebble Round 2 (gabbro)
+- **Platforms:** Pebble Time / Time Steel (basalt), Pebble Time Round (chalk), Pebble Time 2 (emery), Pebble Round 2 (gabbro), Pebble 2 Duo (flint, black and white)
 - **Icons** (optional for watchfaces): `icon-large.png` (144x144), `icon-small.png` (48x48)
 - **Banner** (720x320, one per platform): `banner-dark.png` or `banner-light.png`
 - **Screenshots** (unframed, at display size, max 5 per platform):
@@ -15,6 +15,7 @@ Portal Turret Lite (`lite/package.json`), which leaves out the defective turret.
   - gabbro: `screenshots/gabbro-flick.gif`, `screenshots/gabbro-eye.png`, `screenshots/gabbro-turret.png`, `screenshots/gabbro-chamber.png`
   - basalt: `screenshots/basalt-flick.gif`, `screenshots/basalt-eye.png`, `screenshots/basalt-turret.png`, `screenshots/basalt-chamber.png`
   - chalk: `screenshots/chalk-flick.gif`, `screenshots/chalk-eye.png`, `screenshots/chalk-turret.png`, `screenshots/chalk-chamber.png`
+  - flint: `screenshots/flint-flick.gif`, `screenshots/flint-eye.png`, `screenshots/flint-turret.png`, `screenshots/flint-chamber.png`
 - **Release:** `build/portal-turret.pbw` (version from package.json)
 - **Source code:** https://github.com/CATEIN/portal-turret-pebble
 - **Website:** _(optional)_
@@ -31,7 +32,7 @@ Settings — because even science needs a few knobs:
 
 Time numbers under the eye: on or off. Some of you still need them. Fine.
 24-hour dial. One wedge per hour, once around a day. For people who think twelve hours is a cop-out.
-Volume (Time 2 only). Crank it or set it to zero and make the little thing shut its mouth.
+Volume (Time 2 and Pebble 2 Duo; off by default on the 2 Duo, where the sound makes the animation lag). Crank it or set it to zero and make the little thing shut its mouth.
 Sleep during Quiet Time. When your watch goes quiet, the turret says goodnight and flicks won't wake it.
 Chance it sees you. Turn it up if you like living dangerously.
 Chance of a defective turret, and of it catching fire or exploding. You’re welcome.
@@ -40,6 +41,20 @@ Design the test chamber yourself. Tap tiles to paint them black or white. Hold o
 The tech boys say we have to put these credits here so we don’t get sued:
 
 “Portal Turret” model by Igrium, CC BY 4.0; “Defective Turret” model by David & 3D, CC BY-NC 4.0 (both on Sketchfab). Voice lines and sounds © Valve Corporation. Fan project, not affiliated with Valve. Source (MIT): github.com/CATEIN/portal-turret-pebble
+
+## Release notes (1.4.0)
+
+CHANGELOG. PAY ATTENTION. I'M NOT SAYING IT TWICE.
+Pebble 2 Duo!
+
+Somebody in accounting said we couldn't afford color on the new watch. I fired him. Then I found out he was right. So the boys in the lab took every color out of the turret and replaced it with pure, unfiltered determination. Black. White. Nothing in between. Very dramatic. Very cost-effective.
+Same turret, same test chamber, same eye clock, same knocking it over. It gets a black outline so it doesn't blend into the walls, and its little legs are painted solid white so they don't disappear. Turrets with invisible legs tested poorly. The laser is a white beam now. Getting spotted fades to black instead of red. Moodier. I like it.
+It talks! Every voice line, out of the 2 Duo's speaker. We had to squeeze the audio to fit, so it sounds like it's calling you from the bottom of a well. It's fine. Volume starts at zero there, because the animation stutters while it talks. Turn it up if you can live with that.
+New setting, 2 Duo only:
+
+Darker room. Darker walls, darker floor, brighter turret. For a test chamber with ambiance.
+
+Still a big app. Install might say it failed. Wait a minute. It usually works.
 
 ## Release notes (1.3.0)
 
@@ -103,6 +118,10 @@ As above, with these changes: leave out the sentence about defective turrets
 and the defective turret settings line, say "39 lines" instead of "78 lines",
 credit only the "Portal Turret" model, and add at the end: "A smaller version
 of Portal Turret, without the defective turret; it installs faster."
+
+## Release notes (1.4.0)
+
+As above for Portal Turret.
 
 ## Release notes (1.3.0)
 
